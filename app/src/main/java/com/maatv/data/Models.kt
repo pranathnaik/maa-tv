@@ -81,8 +81,16 @@ data class Tile(
 @Serializable
 data class AppData(
     val tvIp: String = "",
+    /** The TV's serial number, to find the same TV again when the router gives it a new address. */
+    val tvSerial: String? = null,
     val pin: String = "1234",
     /** Language of Mom's screen: "en" or "hi". */
     val language: String = "en",
     val tiles: List<Tile> = emptyList(),
+    /** The show Mom played last, for the "Continue watching" tile. */
+    val lastTileId: String? = null,
+    /** Profile names seen on each app's "Who's watching?" screen (package -> names). */
+    val seenProfiles: Map<String, List<String>> = emptyMap(),
+    /** The profile to choose on that screen (package -> name); the first one when unset. */
+    val profiles: Map<String, String> = emptyMap(),
 )

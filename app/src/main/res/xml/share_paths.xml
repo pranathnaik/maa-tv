@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the folder where shared shows files are written is exposed to other apps. -->
+<!-- Only the folders for shared shows files and downloaded updates are exposed to other apps. -->
 <paths>
     <cache-path name="share" path="share/" />
+    <cache-path name="update" path="update/" />
 </paths>

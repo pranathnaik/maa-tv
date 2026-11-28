@@ -122,10 +122,26 @@ class UiScreen(val nodes: List<UiNode>) {
         return (a intersect b).size.toFloat() / (a union b).size >= 0.5f
     }
 
+    /**
+     * The names on a "Who's watching?" screen, top to bottom, or null if this isn't one.
+     * Apps show it by themselves once the account has more than one profile.
+     */
+    fun profilePicker(): List<UiNode>? {
+        if (nodes.none { PICKER_TITLE.containsMatchIn(it.label) }) return null
+        val names = labels().filter { n ->
+            !PICKER_TITLE.containsMatchIn(n.label) && !NOT_A_PROFILE.containsMatchIn(n.label) &&
+                actionTarget(n).actionable && n.label.length <= 30
+        }
+        return names.takeIf { it.isNotEmpty() }
+    }
+
     fun findTextField(): UiNode? = nodes.firstOrNull { it.cls.endsWith("EditText") && it.box.area > 0 }
 
     companion object {
         val EMPTY = UiScreen(emptyList())
+
+        private val PICKER_TITLE = Regex("""who[’'`]?s watching|who is watching|(select|choose|switch) (a |your )?profile""", RegexOption.IGNORE_CASE)
+        private val NOT_A_PROFILE = Regex("""^(add|edit|manage|done|cancel)( profiles?)?$""", RegexOption.IGNORE_CASE)
 
         fun norm(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim()
 

@@ -38,8 +38,15 @@ class MainActivity : ComponentActivity() {
         handleShared(intent)
     }
 
-    /** A shows file opened from WhatsApp, Files, Drive… goes straight to the import preview. */
+    /**
+     * A show tapped on the home-screen widget plays at once; a shows file opened from WhatsApp,
+     * Files, Drive… goes straight to the import preview.
+     */
     private fun handleShared(intent: Intent?) {
+        if (intent?.action == ShowsWidget.ACTION_PLAY) {
+            intent.getStringExtra(ShowsWidget.EXTRA_TILE)?.let(vm::playById)
+            return
+        }
         val uri = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)

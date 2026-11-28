@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -219,6 +220,40 @@ fun SetupScreen(vm: AppViewModel, onDone: () -> Unit) {
                 ) { vm.openEditor(null) }
                 if (conn != Conn.Connected) {
                     Text("Connect the TV first.", color = TextLow, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            }
+
+            // ---- Profiles ----
+            if (data.seenProfiles.isNotEmpty()) {
+                val appNames = data.tiles.flatMap { it.steps }.filterIsInstance<Step.LaunchApp>().associate { it.pkg to it.appName }
+                Panel {
+                    PanelTitle(
+                        "Profiles",
+                        "When an app asks “Who's watching?”, Maa TV chooses this profile.",
+                    )
+                    data.seenProfiles.forEach { (pkg, names) ->
+                        val chosen = data.profiles[pkg]?.takeIf { it in names } ?: names.first()
+                        Text(appNames[pkg] ?: pkg, color = TextMid, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            names.forEach { name ->
+                                val on = name == chosen
+                                Row(
+                                    Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (on) AccentBrush else Brush.linearGradient(listOf(Surface3, Surface3)))
+                                        .clickable { vm.setProfile(pkg, name) }
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (on) {
+                                        Icon(Ic.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                    }
+                                    Text(name, color = if (on) Color.White else TextHi, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

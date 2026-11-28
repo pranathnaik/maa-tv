@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import com.maatv.AppViewModel
 import com.maatv.Conn
 import com.maatv.RunState
+import com.maatv.UpdateState
 import com.maatv.data.Step
 import com.maatv.data.Tile
 import java.time.LocalTime
@@ -77,6 +78,7 @@ fun MomScreen(vm: AppViewModel, onOpenSetup: () -> Unit) {
     val data by vm.data.collectAsState()
     val conn by vm.conn.collectAsState()
     val run by vm.run.collectAsState()
+    val update by vm.update.collectAsState()
     var askPin by remember { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
@@ -98,9 +100,16 @@ fun MomScreen(vm: AppViewModel, onOpenSetup: () -> Unit) {
                     onRetry = vm::reconnect,
                 )
             }
+            update?.let { u ->
+                item(span = { GridItemSpan(maxLineSpan) }) { UpdateBanner(u, vm::installUpdate, vm::dismissUpdate) }
+            }
+            val last = data.tiles.firstOrNull { it.id == data.lastTileId }
             if (data.tiles.isEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) { EmptyState(onOpenSetup) }
             } else {
+                last?.let { tile ->
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "continue") { ContinueTile(vm, tile) { vm.play(tile) } }
+                }
                 items(data.tiles, key = { it.id }) { tile -> PosterTile(vm, tile) { vm.play(tile) } }
             }
         }
@@ -259,6 +268,106 @@ private fun TvStatusCard(conn: Conn, onRetry: () -> Unit) {
                     .clickable(onClick = onRetry)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) { Text(t("Retry", "दोबारा"), color = Bg, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        }
+    }
+}
+
+/** One wide tile that always resumes whatever Mom watched last. */
+@Composable
+private fun ContinueTile(vm: AppViewModel, tile: Tile, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val bmp = remember(tile.poster) { vm.poster(tile.poster) }
+    Row(
+        Modifier
+            .pressable(interaction)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(Accent.copy(alpha = 0.22f), Accent2.copy(alpha = 0.16f))))
+            .border(BorderStroke(1.dp, Accent.copy(alpha = 0.45f)), RoundedCornerShape(28.dp))
+            .clickable(interaction, null, onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(78.dp, 104.dp)
+                .clip(RoundedCornerShape(20.dp))
+                .background(Surface3),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bmp != null) {
+                Image(bmp.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            } else {
+                Text(tile.name.take(1).uppercase(), color = TextHi, fontSize = 34.sp, fontWeight = FontWeight.Black)
+            }
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                t("Continue watching", "आगे देखें"),
+                color = Accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                tile.name,
+                color = TextHi,
+                fontSize = 19.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+            Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(AccentBrush),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Ic.Play, t("Play", "चलाएँ"), tint = Color.White, modifier = Modifier.size(30.dp)) }
+        Spacer(Modifier.width(6.dp))
+    }
+}
+
+/** A newer Maa TV is on GitHub: one tap downloads it and Android asks to install. */
+@Composable
+private fun UpdateBanner(state: UpdateState, onUpdate: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        Modifier
+            .padding(bottom = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(Surface2)
+            .border(BorderStroke(1.dp, Outline), RoundedCornerShape(20.dp))
+            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Ic.Download, null, tint = Accent, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                t("New version ${state.release.version}", "नया वर्शन ${state.release.version}"),
+                color = TextHi,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                when {
+                    state.failed -> t("Download failed. Tap Update to try again.", "डाउनलोड नहीं हुआ। दोबारा दबाएँ।")
+                    state.progress != null -> t("Downloading… ${(state.progress * 100).toInt()}%", "डाउनलोड हो रहा है… ${(state.progress * 100).toInt()}%")
+                    else -> t("Tap Update, then Install.", "अपडेट दबाएँ, फिर Install।")
+                },
+                color = if (state.failed) Bad else TextMid,
+                fontSize = 13.sp,
+            )
+        }
+        if (state.progress == null) {
+            Spacer(Modifier.width(8.dp))
+            GradientButton(t("Update", "अपडेट"), height = 40.dp, onClick = onUpdate)
+            CircleIconButton(Ic.Close, t("Later", "बाद में"), size = 36.dp, tint = TextLow, onClick = onDismiss)
         }
     }
 }

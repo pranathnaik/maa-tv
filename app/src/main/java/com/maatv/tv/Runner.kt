@@ -24,6 +24,12 @@ class Runner(private val tv: TvClient) {
         val SEARCH_LINKS = mapOf("com.sonyliv" to "sony://search")
     }
 
+    /** Which profile to choose when an app asks "Who's watching?" (null = the first one). */
+    var profileFor: (pkg: String, names: List<String>) -> String? = { _, _ -> null }
+
+    /** Told the names on every "Who's watching?" screen, so Settings can offer them. */
+    var onProfiles: (pkg: String, names: List<String>) -> Unit = { _, _ -> }
+
     /** The app the current tile opened, so later steps know which app they are in. */
     private var currentPkg: String? = null
 
@@ -90,6 +96,7 @@ class Runner(private val tv: TvClient) {
                     delay(600)
                     tv.launch(step.pkg)
                     waitForApp(step.pkg)
+                    answerProfilePicker(tv.dumpUi(), next)
                 }
             }
             is Step.Select -> {
@@ -308,8 +315,18 @@ class Runner(private val tv: TvClient) {
         if (link != null) {
             // Some apps (SonyLIV) have unlabelled menu icons, but open search from a link.
             tv.openLink(link, pkg, fresh = true)
-            val s = waitUntil(20_000) { OnScreenKeyboard.from(it) != null || it.findTextField() != null }
+            fun isSearch(it: UiScreen) = OnScreenKeyboard.from(it) != null || it.findTextField() != null
+            var s = waitUntil(20_000) { isSearch(it) || it.profilePicker() != null }
                 ?: throw TvException("The search screen did not open")
+            // With more than one profile, SonyLIV asks "Who's watching?" first.
+            if (answerProfilePicker(s)) {
+                s = waitUntil(8000, ::isSearch)
+                    ?: run {
+                        tv.openLink(link, pkg)
+                        waitUntil(12_000, ::isSearch)
+                    }
+                    ?: throw TvException("The search screen did not open after choosing the profile")
+            }
             // SonyLIV fills in its recent searches a moment after the keyboard appears.
             val titles = listOfNotNull(showTitle, query)
             val withRecent = waitUntil(4000) { recentSearch(it, titles) != null }
@@ -319,6 +336,7 @@ class Runner(private val tv: TvClient) {
             return
         }
         var s = tv.dumpUi()
+        if (answerProfilePicker(s)) s = tv.dumpUi()
         for (attempt in 1..5) {
             if (s.findSearchEntry() != null) break
             // Many TV apps (ZEE5 included) hide Search in a menu that opens from the left edge.
@@ -332,6 +350,22 @@ class Runner(private val tv: TvClient) {
         navigateAndSelect(s) { it.findSearchEntry() }
         delay(2500)
         type(query)
+    }
+
+    /**
+     * If the app is asking "Who's watching?", chooses the saved profile (else the first one) and
+     * returns true. When the tile's own [next] step selects one of these profiles, leaves it to that step.
+     */
+    private suspend fun answerProfilePicker(s: UiScreen, next: Step? = null): Boolean {
+        val names = s.profilePicker()?.map { it.label } ?: return false
+        if (next is Step.Select && names.any { UiScreen.norm(it) == UiScreen.norm(next.label) }) return false
+        onProfiles(s.pkg, names)
+        val want = profileFor(s.pkg, names)?.takeIf { w -> names.any { UiScreen.norm(it) == UiScreen.norm(w) } }
+            ?: names.first()
+        Log.d(TAG, "profile: app asks who's watching $names; choosing '$want'")
+        navigateAndSelect(s) { it.profilePicker()?.firstOrNull { n -> UiScreen.norm(n.label) == UiScreen.norm(want) } }
+        waitUntil(6000) { it.profilePicker() == null }
+        return true
     }
 
     /** Taps the show in the app's "recent searches" list, if it is there. True if the search box got it. */

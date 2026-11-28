@@ -14,11 +14,14 @@ import com.maatv.data.I18n
 import com.maatv.data.I18n.t
 import com.maatv.data.Step
 import com.maatv.data.Store
+import com.maatv.data.Release
 import com.maatv.data.Tile
+import com.maatv.data.Updater
 import com.maatv.tv.Box
 import com.maatv.tv.Runner
 import com.maatv.tv.TvApp
 import com.maatv.tv.TvClient
+import com.maatv.tv.TvFinder
 import com.maatv.tv.UiNode
 import com.maatv.tv.UiScreen
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +58,9 @@ data class RunState(
 )
 
 /** A share file being imported: its shows, which are ticked, and what's already here. */
+/** A newer version on GitHub, and how far its download has got (null = not started). */
+data class UpdateState(val release: Release, val progress: Float? = null, val failed: Boolean = false)
+
 data class ImportPreview(
     val items: List<ImportItem> = emptyList(),
     val selected: Set<Int> = emptySet(),
@@ -84,6 +90,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         File(app.filesDir, "maatv-dump.dex").also { f -> app.assets.open("maatv-dump.dex").use { i -> f.outputStream().use { i.copyTo(it) } } },
     )
     private val runner = Runner(tv)
+    private val finder = TvFinder(app)
     private val tvLock = Mutex()
 
     private val _data = MutableStateFlow(store.load())
@@ -108,18 +115,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _tvApps = MutableStateFlow<Set<String>?>(null)
     val tvApps: StateFlow<Set<String>?> = _tvApps.asStateFlow()
 
+    private val updater = Updater(app)
+    private val _update = MutableStateFlow<UpdateState?>(null)
+    val update: StateFlow<UpdateState?> = _update.asStateFlow()
+    val appVersion get() = updater.currentVersion
+
     private var runJob: Job? = null
     private val posterCache = mutableMapOf<String, Bitmap?>()
 
     init {
+        runner.profileFor = { pkg, _ -> _data.value.profiles[pkg] }
+        runner.onProfiles = { pkg, names ->
+            if (_data.value.seenProfiles[pkg] != names) update { it.copy(seenProfiles = it.seenProfiles + (pkg to names)) }
+        }
         I18n.hindi = _data.value.language == "hi"
         if (_data.value.tvIp.isNotBlank()) connect(_data.value.tvIp)
         watchTv()
+        checkForUpdate()
     }
 
     private fun update(f: (AppData) -> AppData) {
         _data.update(f)
-        viewModelScope.launch(Dispatchers.IO) { store.save(_data.value) }
+        viewModelScope.launch(Dispatchers.IO) {
+            store.save(_data.value)
+            ShowsWidget.refresh(getApplication())
+        }
     }
 
     // ---------- Connection ----------
@@ -131,7 +151,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) {
             _conn.value = Conn.Connecting
             _conn.value = try {
-                tvLock.withLock { tv.connect(host) }
+                val serial = tvLock.withLock { tv.connect(host); tv.serial() }
+                if (serial.isNotEmpty() && serial != _data.value.tvSerial) update { it.copy(tvSerial = serial) }
                 Conn.Connected
             } catch (e: Exception) {
                 Conn.Failed(e.message ?: e.javaClass.simpleName)
@@ -160,20 +181,57 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _conn.value = Conn.Failed("TV not reachable")
                 }
                 up && _conn.value !is Conn.Connected -> connect(ip)
+                // Still gone: maybe the router gave the TV a new address.
+                !up -> relocate()?.let(::connect)
             }
+        }
+    }
+
+    private var lastRelocate = 0L
+
+    /**
+     * Looks for our TV (by its serial) at a new address on the Wi-Fi. Returns the new address,
+     * or null. At most every 30 s, since it listens on the network for a few seconds.
+     */
+    private suspend fun relocate(force: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val serial = _data.value.tvSerial ?: return@withContext null
+        val old = _data.value.tvIp
+        if (!force && System.currentTimeMillis() - lastRelocate < 30_000) return@withContext null
+        lastRelocate = System.currentTimeMillis()
+        finder.find(serial)?.takeIf { it != old && tv.isReachable(it, 1500) }?.let { return@withContext it }
+        // The TV didn't announce itself: if exactly one device on the Wi-Fi answers on the
+        // debugging port, check whether it is our TV (it already trusts this phone, so no prompt).
+        val others = TvClient.scanNetwork().filter { it != old }
+        if (others.size != 1) return@withContext null
+        try {
+            tvLock.withLock {
+                tv.connect(others[0])
+                val same = tv.serial() == serial
+                tv.close()
+                if (same) others[0] else null
+            }
+        } catch (e: Exception) {
+            tv.close()
+            null
         }
     }
 
     /** Reconnects if needed. Returns false when the TV cannot be reached. */
     private suspend fun ensureConnected(): Boolean = withContext(Dispatchers.IO) {
-        val ip = _data.value.tvIp
+        var ip = _data.value.tvIp
+        if (ip.isNotBlank() && !tv.isReachable(ip)) {
+            relocate(force = true)?.let { new ->
+                ip = new
+                update { it.copy(tvIp = new) }
+            }
+        }
         if (ip.isBlank() || !tv.isReachable(ip)) {
             _conn.value = Conn.Failed("TV not reachable")
             return@withContext false
         }
         if (tv.isConnected && tv.host == ip) return@withContext true
         try {
-            tv.connect(ip)
+            tvLock.withLock { tv.connect(ip) }
             _conn.value = Conn.Connected
             true
         } catch (e: Exception) {
@@ -211,7 +269,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runner.runAll(tile.steps) { msg -> _run.update { it?.copy(message = msg) } }
                 }
                 val secs = ((ms + 500) / 1000).toInt()
-                update { d -> d.copy(tiles = d.tiles.map { if (it.id == tile.id) it.copy(lastRunSeconds = secs) else it }) }
+                update { d -> d.copy(lastTileId = tile.id, tiles = d.tiles.map { if (it.id == tile.id) it.copy(lastRunSeconds = secs) else it }) }
                 _run.value = RunState(tile.name, t("Now playing on the TV", "TV पर चल रहा है"), done = true, ok = true, poster = tile.poster)
                 delay(5000)
                 if (_run.value?.ok == true) _run.value = null
@@ -221,6 +279,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _run.value = RunState(tile.name, t("Something went wrong. Please tap again.", "कुछ गड़बड़ हुई। दोबारा दबाएँ।"), done = true, detail = e.message, poster = tile.poster)
             }
         }
+    }
+
+    /** A show tapped on the home-screen widget. */
+    fun playById(id: String) {
+        _data.value.tiles.firstOrNull { it.id == id }?.let(::play)
     }
 
     fun stop() {
@@ -240,9 +303,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------- App updates ----------
+
+    private fun checkForUpdate() {
+        viewModelScope.launch {
+            _update.value = try {
+                updater.check()?.let { UpdateState(it) }
+            } catch (e: Exception) {
+                null // offline or GitHub unreachable: try again next time the app opens
+            }
+        }
+    }
+
+    /** One tap: download the new version, then Android's installer asks to update. */
+    fun installUpdate() {
+        val st = _update.value ?: return
+        if (st.progress != null && !st.failed) return
+        viewModelScope.launch {
+            _update.value = st.copy(progress = 0f, failed = false)
+            try {
+                val apk = updater.download(st.release) { p -> _update.update { it?.copy(progress = p) } }
+                _update.update { it?.copy(progress = null) }
+                updater.install(apk)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _update.update { it?.copy(progress = null, failed = true) }
+            }
+        }
+    }
+
+    fun dismissUpdate() { _update.value = null }
+
     // ---------- Settings ----------
 
     fun setPin(pin: String) = update { it.copy(pin = pin) }
+
+    /** Which profile to choose when this app asks "Who's watching?". */
+    fun setProfile(pkg: String, name: String) = update { it.copy(profiles = it.profiles + (pkg to name)) }
 
     private fun refreshTvApps() {
         viewModelScope.launch(Dispatchers.IO) {

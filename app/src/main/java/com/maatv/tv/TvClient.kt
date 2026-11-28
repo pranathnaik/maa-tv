@@ -77,6 +77,9 @@ class TvClient(private val keyDir: File, private val dumpDex: File) {
 
     val isConnected get() = dadb != null
 
+    /** The TV's serial number, the same on every network address. */
+    fun serial(): String = shell("getprop ro.serialno").trim()
+
     fun shell(cmd: String): String {
         val d = dadb ?: throw TvException("Not connected to TV")
         return try {

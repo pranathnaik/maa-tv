@@ -43,6 +43,11 @@ Maa TV turns all of that into **one tap**:
 - A clear "TV is connected" status that updates by itself
 - Share all shows with another family phone as one file (no re-recording)
 - A PIN-locked Settings screen, so Mom never ends up there by accident
+- A **Continue watching** tile that resumes whatever she watched last
+- A **home-screen widget** with her top 4 shows
+- Answers the app's **"Who's watching?"** screen by itself (pick the profile in Settings)
+- Finds the TV again by itself if the router gives it a new address
+- Tells you when a new version is out, and updates with one tap
 
 ## Requirements
 

@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Installing a newer Maa TV downloaded from GitHub (Android asks the user first). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="true"
@@ -38,6 +40,18 @@
                 <data android:mimeType="application/json" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".ShowsWidget"
+            android:exported="false"
+            android:label="Maa TV shows">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_shows_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"
